@@ -1,0 +1,9 @@
+.env
+credentials/token.json
+credentials/google_credentials.json
+__pycache__/
+*.pyc
+.venv/
+venv/
+bot.log
+bot.error.log
