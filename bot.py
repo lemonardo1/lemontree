@@ -43,20 +43,6 @@ async def get_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not is_allowed(update.effective_user.id):
-        return
-    await update.message.reply_text(
-        "안녕하세요! 캘린더 & 연락처 관리 봇입니다\n\n"
-        "자연어로 일정과 연락처를 관리해드려요. 예를 들어:\n"
-        "• 내일 오후 3시에 팀 미팅 추가해줘\n"
-        "• 이번 주 일정 보여줘\n"
-        "• 5월 10일 회의 2시간 뒤로 미뤄줘\n"
-        "• 김철수 전화번호 알려줘\n"
-        "• 홍길동 이메일 찾아줘\n\n"
-        "/clear - 대화 기록 초기화"
-    )
-
 
 async def clear(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_allowed(update.effective_user.id):
@@ -145,7 +131,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 async def post_init(application: Application) -> None:
     await application.bot.set_my_commands([
-        BotCommand("start", "봇 시작 및 사용법 안내"),
         BotCommand("todo", "Bear todo 리스트 보기"),
         BotCommand("today", "오늘 일정 보기"),
         BotCommand("tomorrow", "내일 일정 보기"),
@@ -161,7 +146,6 @@ def main() -> None:
         raise ValueError("TELEGRAM_BOT_TOKEN 환경변수를 설정하세요.")
 
     app = Application.builder().token(token).post_init(post_init).build()
-    app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("todo", todo))
     app.add_handler(CommandHandler("today", today))
     app.add_handler(CommandHandler("tomorrow", tomorrow))
