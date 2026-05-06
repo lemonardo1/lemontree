@@ -4,17 +4,28 @@ import re
 from datetime import datetime
 
 from calendar_tools import CALENDAR_TOOL_DEFINITIONS, execute_tool
+from contact_tools import CONTACT_TOOL_DEFINITIONS, execute_contact_tool
+from bear_tools import BEAR_TOOL_DEFINITIONS, execute_bear_tool
 
-SYSTEM_PROMPT = """당신은 사용자의 구글 캘린더를 관리해주는 개인 비서입니다.
+ALL_TOOL_DEFINITIONS = CALENDAR_TOOL_DEFINITIONS + CONTACT_TOOL_DEFINITIONS + BEAR_TOOL_DEFINITIONS
+
+SYSTEM_PROMPT = """당신은 사용자의 구글 캘린더와 연락처를 관리해주는 개인 비서입니다.
 
 현재 시각: {now}
 
 역할:
-- 사용자가 자연어로 요청하면 캘린더 도구를 사용해 일정을 조회/추가/수정/삭제합니다.
+- 사용자가 자연어로 요청하면 캘린더, 연락처, Bear 노트 도구를 사용해 처리합니다.
+- Bear 노트 관련 요청(노트 검색, 내용 조회, 노트 작성)은 bear 도구를 사용하세요.
 - 이벤트 삭제는 반드시 사용자에게 한번 더 확인 후 진행하세요.
 - 날짜/시간은 한국 시간대(KST, UTC+9)를 기준으로 처리합니다.
 - 응답은 간결하고 친근하게, 한국어로 합니다.
-- 이벤트 조회 결과는 보기 좋게 정리해서 보여주세요.
+- 응답에 마크다운 문법(**, *, _, __, `, #, ## 등)을 절대 사용하지 마세요. 일반 텍스트로만 작성하세요.
+- 이벤트 조회 결과는 보기 좋게 정리해서 보여주세요. 캘린더 이름도 함께 표시하세요.
+- 연락처 검색 결과는 이름/이메일/전화번호를 정리해서 보여주세요.
+
+캘린더 조회 규칙:
+- 일정을 조회할 때는 항상 list_events_all_calendars를 사용해 모든 캘린더를 확인하세요.
+- 특정 캘린더에만 이벤트를 추가/수정/삭제할 때는 list_calendars로 ID를 먼저 확인하세요.
 
 시간 표현 규칙:
 - "내일", "다음 주", "이번 달" 등 상대적 표현을 절대 날짜로 변환하세요.
@@ -35,7 +46,7 @@ def _ask_claude_api(user_message: str, conversation_history: list, now: str) -> 
             model=os.getenv("CLAUDE_MODEL", "claude-opus-4-7"),
             max_tokens=4096,
             system=SYSTEM_PROMPT.format(now=now),
-            tools=CALENDAR_TOOL_DEFINITIONS,
+            tools=ALL_TOOL_DEFINITIONS,
             messages=messages,
         )
 
@@ -47,7 +58,12 @@ def _ask_claude_api(user_message: str, conversation_history: list, now: str) -> 
             tool_results = []
             for block in response.content:
                 if block.type == "tool_use":
-                    result = execute_tool(block.name, block.input)
+                    if block.name in ("search_contacts", "list_contacts"):
+                        result = execute_contact_tool(block.name, block.input)
+                    elif block.name in ("search_bear_notes", "get_bear_note", "list_bear_tags", "create_bear_note", "add_text_to_bear_note"):
+                        result = execute_bear_tool(block.name, block.input)
+                    else:
+                        result = execute_tool(block.name, block.input)
                     tool_results.append({
                         "type": "tool_result",
                         "tool_use_id": block.id,
@@ -76,7 +92,7 @@ _HF_TOOLS = [
             "parameters": t["input_schema"],
         },
     }
-    for t in CALENDAR_TOOL_DEFINITIONS
+    for t in ALL_TOOL_DEFINITIONS
 ]
 
 _TOOL_CALL_RE = re.compile(r'<tool_call>\s*(\{.*?\})\s*</tool_call>', re.DOTALL)
@@ -146,7 +162,12 @@ def _ask_local(user_message: str, conversation_history: list, now: str) -> str:
 
         messages.append({"role": "assistant", "content": output})
         for call in tool_calls:
-            result = execute_tool(call["name"], call["arguments"])
+            if call["name"] in ("search_contacts", "list_contacts"):
+                result = execute_contact_tool(call["name"], call["arguments"])
+            elif call["name"] in ("search_bear_notes", "get_bear_note", "list_bear_tags", "create_bear_note", "add_text_to_bear_note"):
+                result = execute_bear_tool(call["name"], call["arguments"])
+            else:
+                result = execute_tool(call["name"], call["arguments"])
             messages.append({
                 "role": "tool",
                 "name": call["name"],
