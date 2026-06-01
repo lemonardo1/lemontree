@@ -10,7 +10,7 @@ from googleapiclient.errors import HttpError
 
 SCOPES = [
     "https://www.googleapis.com/auth/calendar",
-    "https://www.googleapis.com/auth/contacts.readonly",
+    "https://www.googleapis.com/auth/contacts",
 ]
 CREDENTIALS_FILE = Path("credentials/google_credentials.json")
 TOKEN_FILE = Path("credentials/token.json")
@@ -96,6 +96,7 @@ def list_events(max_results: int = 10, time_min: str = None, time_max: str = Non
                 "end": end,
                 "location": e.get("location", ""),
                 "description": e.get("description", ""),
+                "link": e.get("htmlLink", ""),
             })
         return {"events": formatted, "count": len(formatted)}
     except HttpError as e:
@@ -109,6 +110,7 @@ def create_event(
     description: str = "",
     location: str = "",
     all_day: bool = False,
+    attendees: list = None,
     calendar_id: str = None,
 ) -> dict:
     """새 이벤트를 생성합니다."""
@@ -132,7 +134,14 @@ def create_event(
                 "end": {"dateTime": end_datetime, "timeZone": "Asia/Seoul"},
             }
 
-        created = service.events().insert(calendarId=cal_id, body=event).execute()
+        if attendees:
+            event["attendees"] = [
+                {"email": a} if isinstance(a, str) else {"email": a["email"], **({"displayName": a["name"]} if "name" in a else {})}
+                for a in attendees
+            ]
+
+        send_updates = "all" if attendees else "none"
+        created = service.events().insert(calendarId=cal_id, body=event, sendUpdates=send_updates).execute()
         return {
             "success": True,
             "id": created["id"],
@@ -140,6 +149,7 @@ def create_event(
             "start": created["start"].get("dateTime", created["start"].get("date")),
             "end": created["end"].get("dateTime", created["end"].get("date")),
             "link": created.get("htmlLink", ""),
+            "attendees": [a.get("email") for a in created.get("attendees", [])],
         }
     except HttpError as e:
         return {"error": str(e)}
@@ -152,6 +162,7 @@ def update_event(
     end_datetime: str = None,
     description: str = None,
     location: str = None,
+    attendees: list = None,
     calendar_id: str = None,
 ) -> dict:
     """기존 이벤트를 수정합니다."""
@@ -176,15 +187,22 @@ def update_event(
                 event["end"]["dateTime"] = end_datetime
             else:
                 event["end"]["date"] = end_datetime[:10]
+        if attendees is not None:
+            event["attendees"] = [
+                {"email": a} if isinstance(a, str) else {"email": a["email"], **({"displayName": a["name"]} if "name" in a else {})}
+                for a in attendees
+            ]
 
+        send_updates = "all" if attendees is not None else "none"
         updated = service.events().update(
-            calendarId=cal_id, eventId=event_id, body=event
+            calendarId=cal_id, eventId=event_id, body=event, sendUpdates=send_updates
         ).execute()
         return {
             "success": True,
             "id": updated["id"],
             "title": updated.get("summary"),
             "start": updated["start"].get("dateTime", updated["start"].get("date")),
+            "attendees": [a.get("email") for a in updated.get("attendees", [])],
         }
     except HttpError as e:
         return {"error": str(e)}
@@ -213,6 +231,10 @@ def get_event(event_id: str, calendar_id: str = None) -> dict:
             "location": event.get("location", ""),
             "description": event.get("description", ""),
             "link": event.get("htmlLink", ""),
+            "attendees": [
+                {"email": a.get("email"), "name": a.get("displayName", ""), "status": a.get("responseStatus", "")}
+                for a in event.get("attendees", [])
+            ],
         }
     except HttpError as e:
         return {"error": str(e)}
@@ -267,6 +289,23 @@ CALENDAR_TOOL_DEFINITIONS = [
                 "description": {"type": "string", "description": "이벤트 설명"},
                 "location": {"type": "string", "description": "장소"},
                 "all_day": {"type": "boolean", "description": "하루 종일 이벤트 여부 (기본값 false)", "default": False},
+                "attendees": {
+                    "type": "array",
+                    "description": "참석자 목록. 이메일 문자열 배열 또는 {email, name} 객체 배열",
+                    "items": {
+                        "oneOf": [
+                            {"type": "string", "description": "참석자 이메일"},
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "email": {"type": "string", "description": "참석자 이메일"},
+                                    "name": {"type": "string", "description": "참석자 이름 (선택)"},
+                                },
+                                "required": ["email"],
+                            },
+                        ]
+                    },
+                },
                 "calendar_id": {"type": "string", "description": "추가할 캘린더 ID. 생략하면 기본 캘린더"},
             },
             "required": ["title", "start_datetime", "end_datetime"],
@@ -284,6 +323,23 @@ CALENDAR_TOOL_DEFINITIONS = [
                 "end_datetime": {"type": "string", "description": "새 종료 시각 (ISO 8601)"},
                 "description": {"type": "string", "description": "새 설명"},
                 "location": {"type": "string", "description": "새 장소"},
+                "attendees": {
+                    "type": "array",
+                    "description": "참석자 목록 (덮어씀). 이메일 문자열 배열 또는 {email, name} 객체 배열. 기존 참석자를 유지하려면 생략하세요.",
+                    "items": {
+                        "oneOf": [
+                            {"type": "string", "description": "참석자 이메일"},
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "email": {"type": "string", "description": "참석자 이메일"},
+                                    "name": {"type": "string", "description": "참석자 이름 (선택)"},
+                                },
+                                "required": ["email"],
+                            },
+                        ]
+                    },
+                },
                 "calendar_id": {"type": "string", "description": "이벤트가 속한 캘린더 ID. 생략하면 기본 캘린더"},
             },
             "required": ["event_id"],
@@ -360,6 +416,7 @@ def list_events_all_calendars(
                         "description": e.get("description", ""),
                         "calendar_name": cal_name,
                         "calendar_id": cal_id,
+                        "link": e.get("htmlLink", ""),
                     })
             except HttpError:
                 continue

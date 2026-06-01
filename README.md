@@ -1,7 +1,8 @@
 # lemontree 🍋
 
-Claude AI + Google Calendar를 연동한 Telegram 개인 비서 봇.
-자연어로 일정 관리, 연락처 검색, Bear 노트 작성까지 처리합니다.
+텔레그램 연동 비서 (캘린더, 연락처, 이메일)
+
+Claude AI를 백엔드로 자연어로 일정 관리, 연락처 검색, Bear 노트 작성까지 처리하는 Telegram 개인 비서 봇.
 
 ## 기능
 
@@ -10,6 +11,7 @@ Claude AI + Google Calendar를 연동한 Telegram 개인 비서 봇.
 - 일정 조회: "이번 주 일정 보여줘" (모든 캘린더 통합 조회)
 - 일정 수정·삭제: "5월 10일 회의 2시간 뒤로 미뤄줘"
 - 새 이벤트는 별도 지정 없으면 기본 캘린더(primary)에 자동 등록
+- 일정 관련 응답에는 Google Calendar 링크 자동 포함
 
 ### 연락처
 - 연락처 검색: "김철수 연락처 찾아줘"
@@ -51,9 +53,11 @@ cp .env.example .env
 |------|------|
 | `TELEGRAM_BOT_TOKEN` | BotFather에서 발급받은 토큰 |
 | `ANTHROPIC_API_KEY` | Anthropic API 키 |
+| `CLAUDE_MODEL` | 사용할 Claude 모델 (기본값: `claude-opus-4-7`) |
 | `LLM_BACKEND` | `claude` (기본) 또는 `local` |
-| `LOCAL_MODEL` | 로컬 MLX 모델 경로 |
+| `LOCAL_MODEL` | 로컬 MLX 모델 경로 (기본값: `mlx-community/gemma-4-31b-it-4bit`) |
 | `ALLOWED_USER_IDS` | 허용할 Telegram 숫자 ID (쉼표 구분, 비워두면 전체 허용) |
+| `GOOGLE_CALENDAR_ID` | 기본 캘린더 ID (기본값: `primary`) |
 
 ### Google API 인증
 
@@ -81,8 +85,10 @@ launchd를 사용해 로그인 시 자동으로 백그라운드에서 실행됩�
 launchctl load ~/Library/LaunchAgents/com.lemontree.bot.plist
 
 # 서비스 재시작
-launchctl unload ~/Library/LaunchAgents/com.lemontree.bot.plist
-launchctl load ~/Library/LaunchAgents/com.lemontree.bot.plist
+launchctl stop com.lemontree.bot && launchctl start com.lemontree.bot
+
+# 서비스 상태 확인
+launchctl list com.lemontree.bot
 
 # 로그 확인
 tail -f ~/lemontree/bot.log

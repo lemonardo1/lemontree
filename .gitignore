@@ -1,5 +1,6 @@
 .env
 credentials/token.json
+credentials/token.json.bak
 credentials/google_credentials.json
 __pycache__/
 *.pyc

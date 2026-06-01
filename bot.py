@@ -1,4 +1,5 @@
 import os
+import base64
 import logging
 from dotenv import load_dotenv
 
@@ -129,6 +130,41 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await update.message.reply_text(reply)
 
 
+async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user_id = update.effective_user.id
+    if not is_allowed(user_id):
+        await update.message.reply_text("접근 권한이 없습니다.")
+        return
+
+    await context.bot.send_chat_action(
+        chat_id=update.effective_chat.id, action="typing"
+    )
+
+    # 가장 큰 해상도의 사진을 다운로드 (텔레그램 사진은 JPEG)
+    photo = update.message.photo[-1]
+    tg_file = await photo.get_file()
+    buf = await tg_file.download_as_bytearray()
+    b64 = base64.standard_b64encode(bytes(buf)).decode()
+    images = [{"media_type": "image/jpeg", "data": b64}]
+
+    caption = update.message.caption or "이 이미지를 보고 내용을 처리해줘."
+
+    history = conversation_histories.get(user_id, [])
+    try:
+        reply = ask_claude(caption, history, images=images)
+    except Exception as e:
+        logger.exception("Claude 오류")
+        await update.message.reply_text(f"오류가 발생했습니다: {e}")
+        return
+
+    # 히스토리에는 이미지 원본 대신 텍스트 플레이스홀더만 저장 (용량 절약)
+    history.append({"role": "user", "content": f"[이미지 첨부] {caption}"})
+    history.append({"role": "assistant", "content": reply})
+    conversation_histories[user_id] = history[-MAX_HISTORY:]
+
+    await update.message.reply_text(reply)
+
+
 async def post_init(application: Application) -> None:
     await application.bot.set_my_commands([
         BotCommand("todo", "Bear todo 리스트 보기"),
@@ -152,6 +188,7 @@ def main() -> None:
     app.add_handler(CommandHandler("week", week))
     app.add_handler(CommandHandler("id", get_id))
     app.add_handler(CommandHandler("clear", clear))
+    app.add_handler(MessageHandler(filters.PHOTO, handle_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
 
     logger.info("봇 시작...")

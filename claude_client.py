@@ -20,6 +20,15 @@ SYSTEM_PROMPT = """당신은 사용자의 구글 캘린더와 연락처를 관�
 - 날짜/시간은 한국 시간대(KST, UTC+9)를 기준으로 처리합니다.
 - 응답은 간결하고 친근하게, 한국어로 합니다.
 - 응답에 마크다운 문법(**, *, _, __, `, #, ## 등)을 절대 사용하지 마세요. 일반 텍스트로만 작성하세요.
+- 이벤트 조회/생성/수정 결과에는 각 이벤트의 link 필드 값(Google Calendar URL)을 반드시 함께 표시하세요. link가 비어있지 않은 경우에만 표시하세요.
+- 이벤트에 참석자(attendees)가 있으면 이름/이메일/수락여부(accepted/declined/tentative/needsAction)를 함께 표시하세요.
+- 참석자를 추가하면 자동으로 초대 이메일이 발송됩니다. 사용자에게 이 사실을 알려주세요.
+
+참석자 처리 규칙:
+- 사용자가 이름으로 참석자를 지정하면 (예: "김철수 초대해줘") 반드시 resolve_attendees를 먼저 호출해 이메일을 확인하세요.
+- resolve_attendees 결과의 unresolved 목록이 있으면 사용자에게 "연락처에서 찾을 수 없었습니다"라고 알리고, 직접 이메일을 알려달라고 요청하세요.
+- 이메일 주소가 직접 주어진 경우에는 resolve_attendees 없이 바로 사용하세요.
+- 여러 명을 동시에 지정할 때는 resolve_attendees에 한 번에 목록으로 전달하세요.
 - 이벤트 조회 결과는 보기 좋게 정리해서 보여주세요. 캘린더 이름도 함께 표시하세요.
 - 연락처 검색 결과는 이름/이메일/전화번호를 정리해서 보여주세요.
 
@@ -36,11 +45,30 @@ SYSTEM_PROMPT = """당신은 사용자의 구글 캘린더와 연락처를 관�
 
 # ── Claude (Anthropic API) backend ──────────────────────────────────────────
 
-def _ask_claude_api(user_message: str, conversation_history: list, now: str) -> str:
+def _ask_claude_api(user_message: str, conversation_history: list, now: str, images: list = None) -> str:
     import anthropic
 
     client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
-    messages = conversation_history + [{"role": "user", "content": user_message}]
+
+    if images:
+        # 이미지가 있으면 content를 블록 리스트로 구성 (이미지 + 텍스트)
+        user_content = [
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": img.get("media_type", "image/jpeg"),
+                    "data": img["data"],
+                },
+            }
+            for img in images
+        ]
+        if user_message:
+            user_content.append({"type": "text", "text": user_message})
+    else:
+        user_content = user_message
+
+    messages = conversation_history + [{"role": "user", "content": user_content}]
 
     while True:
         response = client.messages.create(
@@ -59,12 +87,13 @@ def _ask_claude_api(user_message: str, conversation_history: list, now: str) -> 
             tool_results = []
             for block in response.content:
                 if block.type == "tool_use":
-                    if block.name in ("search_contacts", "list_contacts"):
+                    if block.name in ("search_contacts", "list_contacts", "resolve_attendees", "create_contact"):
                         result = execute_contact_tool(block.name, block.input)
                     elif block.name in ("search_bear_notes", "get_bear_note", "list_bear_tags", "create_bear_note", "add_text_to_bear_note"):
                         result = execute_bear_tool(block.name, block.input)
                     else:
                         result = execute_tool(block.name, block.input)
+
                     tool_results.append({
                         "type": "tool_result",
                         "tool_use_id": block.id,
@@ -163,7 +192,7 @@ def _ask_local(user_message: str, conversation_history: list, now: str) -> str:
 
         messages.append({"role": "assistant", "content": output})
         for call in tool_calls:
-            if call["name"] in ("search_contacts", "list_contacts"):
+            if call["name"] in ("search_contacts", "list_contacts", "resolve_attendees", "create_contact"):
                 result = execute_contact_tool(call["name"], call["arguments"])
             elif call["name"] in ("search_bear_notes", "get_bear_note", "list_bear_tags", "create_bear_note", "add_text_to_bear_note"):
                 result = execute_bear_tool(call["name"], call["arguments"])
@@ -180,7 +209,7 @@ def _ask_local(user_message: str, conversation_history: list, now: str) -> str:
 
 # ── Public API ───────────────────────────────────────────────────────────────
 
-def ask_claude(user_message: str, conversation_history: list) -> str:
+def ask_claude(user_message: str, conversation_history: list, images: list = None) -> str:
     """LLM_BACKEND 환경변수에 따라 Claude API 또는 로컬 LLM으로 요청을 처리합니다.
     LLM_BACKEND=claude (기본값) → Anthropic Claude API
     LLM_BACKEND=local           → mlx-lm 로컬 모델
@@ -189,5 +218,6 @@ def ask_claude(user_message: str, conversation_history: list) -> str:
     backend = os.getenv("LLM_BACKEND", "claude").lower()
 
     if backend == "local":
+        # 로컬 MLX 모델은 텍스트 전용 — 이미지는 무시됩니다.
         return _ask_local(user_message, conversation_history, now)
-    return _ask_claude_api(user_message, conversation_history, now)
+    return _ask_claude_api(user_message, conversation_history, now, images=images)
