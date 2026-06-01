@@ -140,20 +140,20 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         chat_id=update.effective_chat.id, action="typing"
     )
 
-    # 가장 큰 해상도의 사진을 다운로드 (텔레그램 사진은 JPEG)
-    photo = update.message.photo[-1]
-    tg_file = await photo.get_file()
-    buf = await tg_file.download_as_bytearray()
-    b64 = base64.standard_b64encode(bytes(buf)).decode()
-    images = [{"media_type": "image/jpeg", "data": b64}]
-
     caption = update.message.caption or "이 이미지를 보고 내용을 처리해줘."
-
     history = conversation_histories.get(user_id, [])
+
     try:
+        # 가장 큰 해상도의 사진을 다운로드 (텔레그램 사진은 JPEG)
+        photo = update.message.photo[-1]
+        tg_file = await photo.get_file()
+        buf = await tg_file.download_as_bytearray()
+        b64 = base64.standard_b64encode(bytes(buf)).decode()
+        images = [{"media_type": "image/jpeg", "data": b64}]
+
         reply = ask_claude(caption, history, images=images)
     except Exception as e:
-        logger.exception("Claude 오류")
+        logger.exception("이미지 처리 오류")
         await update.message.reply_text(f"오류가 발생했습니다: {e}")
         return
 

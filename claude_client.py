@@ -27,10 +27,12 @@ SYSTEM_PROMPT = """당신은 사용자의 구글 캘린더와 연락처를 관�
 참석자 처리 규칙:
 - 사용자가 이름으로 참석자를 지정하면 (예: "김철수 초대해줘") 반드시 resolve_attendees를 먼저 호출해 이메일을 확인하세요.
 - resolve_attendees 결과의 unresolved 목록이 있으면 사용자에게 "연락처에서 찾을 수 없었습니다"라고 알리고, 직접 이메일을 알려달라고 요청하세요.
+- resolve_attendees 결과에 ambiguous 목록이 있으면(동명이인·복수 이메일) 절대 임의로 고르지 말고, 후보(candidates)를 사용자에게 보여주고 누구인지 확인받은 뒤에만 초대하세요.
 - 이메일 주소가 직접 주어진 경우에는 resolve_attendees 없이 바로 사용하세요.
 - 여러 명을 동시에 지정할 때는 resolve_attendees에 한 번에 목록으로 전달하세요.
 - 이벤트 조회 결과는 보기 좋게 정리해서 보여주세요. 캘린더 이름도 함께 표시하세요.
 - 연락처 검색 결과는 이름/이메일/전화번호를 정리해서 보여주세요.
+- 연락처를 수정(update_contact)하면, 반환된 changes의 각 항목을 "항목: 이전값 -> 이후값" 형식으로 반드시 메시지에 모두 표시하세요. 이전/이후 값을 생략하지 마세요. (예: "메모: (없음) -> 회의에서 만남")
 
 캘린더 조회 규칙:
 - 일정을 조회할 때는 항상 list_events_all_calendars를 사용해 모든 캘린더를 확인하세요.
@@ -87,7 +89,7 @@ def _ask_claude_api(user_message: str, conversation_history: list, now: str, ima
             tool_results = []
             for block in response.content:
                 if block.type == "tool_use":
-                    if block.name in ("search_contacts", "list_contacts", "resolve_attendees", "create_contact"):
+                    if block.name in ("search_contacts", "list_contacts", "resolve_attendees", "create_contact", "update_contact"):
                         result = execute_contact_tool(block.name, block.input)
                     elif block.name in ("search_bear_notes", "get_bear_note", "list_bear_tags", "create_bear_note", "add_text_to_bear_note"):
                         result = execute_bear_tool(block.name, block.input)
@@ -192,7 +194,7 @@ def _ask_local(user_message: str, conversation_history: list, now: str) -> str:
 
         messages.append({"role": "assistant", "content": output})
         for call in tool_calls:
-            if call["name"] in ("search_contacts", "list_contacts", "resolve_attendees", "create_contact"):
+            if call["name"] in ("search_contacts", "list_contacts", "resolve_attendees", "create_contact", "update_contact"):
                 result = execute_contact_tool(call["name"], call["arguments"])
             elif call["name"] in ("search_bear_notes", "get_bear_note", "list_bear_tags", "create_bear_note", "add_text_to_bear_note"):
                 result = execute_bear_tool(call["name"], call["arguments"])
