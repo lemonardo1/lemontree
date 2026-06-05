@@ -18,6 +18,10 @@ def _load() -> dict:
         data["places"] = {}
     if not isinstance(data.get("profile"), dict):
         data["profile"] = {}
+    # 프로필 값 정규화: 구버전의 문자열 값 -> {"value": ...} 형태로 변환
+    for k, v in list(data["profile"].items()):
+        if not isinstance(v, dict):
+            data["profile"][k] = {"value": v}
     return data
 
 
@@ -77,29 +81,39 @@ def delete_place(label: str) -> dict:
 
 # ── 자유 프로필 ───────────────────────────────────────────────────────────────
 
-def set_profile(key: str, value: str) -> dict:
-    """이름/기본 출발지/선호 등 임의의 프로필 항목을 key-value로 저장합니다."""
+def set_profile(key: str, value: str, description: str = None) -> dict:
+    """이름/기본 출발지/선호 등 임의의 프로필 항목을 key-value(-설명)로 저장합니다.
+    description은 항목의 용도/맥락 설명(선택)입니다."""
     key = (key or "").strip()
     if not key:
         return {"error": "프로필 항목 이름(key)을 지정하세요."}
     data = _load()
     before = data["profile"].get(key)
-    data["profile"][key] = value
+    entry = {"value": value}
+    if description is not None:
+        entry["description"] = description.strip()
+    elif before and before.get("description"):
+        entry["description"] = before["description"]  # 설명 미지정 시 기존 설명 유지
+    data["profile"][key] = entry
     _save(data)
     return {
         "success": True,
         "action": "updated" if before is not None else "created",
         "key": key,
-        "value": value,
-        "before": before,
+        **entry,
+        "before": before.get("value") if before else None,
     }
 
 
 def get_profile() -> dict:
     """저장된 프로필 항목과 장소를 모두 반환합니다."""
     data = _load()
+    profile = [
+        {"key": k, "value": v.get("value", ""), **({"description": v["description"]} if v.get("description") else {})}
+        for k, v in data["profile"].items()
+    ]
     places = [{"label": k, **v} for k, v in data["places"].items()]
-    return {"profile": data["profile"], "places": places}
+    return {"profile": profile, "places": places}
 
 
 def delete_profile(key: str) -> dict:
@@ -108,9 +122,9 @@ def delete_profile(key: str) -> dict:
     data = _load()
     if key not in data["profile"]:
         return {"error": f"'{key}' 프로필 항목을 찾을 수 없습니다."}
-    value = data["profile"].pop(key)
+    removed = data["profile"].pop(key)
     _save(data)
-    return {"success": True, "key": key, "value": value}
+    return {"success": True, "key": key, **removed}
 
 
 # ── 시스템 프롬프트 주입용 ────────────────────────────────────────────────────
@@ -123,7 +137,8 @@ def get_profile_context() -> str:
     if data["profile"]:
         lines.append("프로필:")
         for k, v in data["profile"].items():
-            lines.append(f"- {k}: {v}")
+            desc = f" — {v['description']}" if v.get("description") else ""
+            lines.append(f"- {k}: {v.get('value', '')}{desc}")
     if data["places"]:
         lines.append("저장된 장소:")
         for label, info in data["places"].items():
@@ -168,7 +183,7 @@ PROFILE_TOOL_DEFINITIONS = [
     {
         "name": "set_profile",
         "description": (
-            "사용자에 대한 임의의 컨텍스트를 key-value로 저장합니다 (예: 이름, 기본 출발지, 선호사항). "
+            "사용자에 대한 임의의 컨텍스트를 key-value(-설명)로 저장합니다 (예: 이름, 기본 출발지, 선호사항). "
             "사용자가 자신에 대한 정보를 알려주고 기억해달라고 하면 사용하세요. 같은 key면 덮어씁니다."
         ),
         "input_schema": {
@@ -176,6 +191,7 @@ PROFILE_TOOL_DEFINITIONS = [
             "properties": {
                 "key": {"type": "string", "description": "항목 이름 (예: 이름, 기본 출발지)"},
                 "value": {"type": "string", "description": "값"},
+                "description": {"type": "string", "description": "항목의 용도/맥락 설명 (선택)"},
             },
             "required": ["key", "value"],
         },

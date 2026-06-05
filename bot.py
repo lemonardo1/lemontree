@@ -10,6 +10,7 @@ from telegram import Update, BotCommand
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 from claude_client import ask_claude
 from bear_tools import get_latest_todo, format_todo_for_telegram
+from profile_tools import set_profile, get_profile
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -80,6 +81,54 @@ async def todo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     text = format_todo_for_telegram(result["title"], result["text"], result["modified"])
     await update.message.reply_text(text, parse_mode="Markdown")
+
+
+async def profile_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_allowed(update.effective_user.id):
+        return
+
+    arg = (update.message.text or "").partition(" ")[2].strip()
+
+    # 인자 없으면 현재 프로필/장소 조회
+    if not arg:
+        data = get_profile()
+        lines = []
+        if data["profile"]:
+            lines.append("프로필:")
+            for p in data["profile"]:
+                d = f" — {p['description']}" if p.get("description") else ""
+                lines.append(f"• {p['key']}: {p['value']}{d}")
+        if data["places"]:
+            if lines:
+                lines.append("")
+            lines.append("장소:")
+            for pl in data["places"]:
+                note = f" ({pl['note']})" if pl.get("note") else ""
+                lines.append(f"• {pl['label']}: {pl.get('address', '')}{note}")
+        if not lines:
+            lines.append("저장된 프로필이 없습니다.")
+        lines.append("\n추가: /profile 키 | 값 | 설명(선택)")
+        await update.message.reply_text("\n".join(lines))
+        return
+
+    # "키 | 값 | 설명" 형식 파싱 (| 구분 — 값/설명에 공백 허용)
+    parts = [p.strip() for p in arg.split("|")]
+    key = parts[0]
+    value = parts[1] if len(parts) > 1 else ""
+    desc = parts[2] if len(parts) > 2 and parts[2] else None
+    if not key or not value:
+        await update.message.reply_text(
+            "형식: /profile 키 | 값 | 설명(선택)\n"
+            "예: /profile 이름 | 김대성\n"
+            "예: /profile 기본 출발지 | 집 | 길찾기 기본 출발지"
+        )
+        return
+
+    set_profile(key, value, desc)
+    msg = f"프로필 저장: {key} = {value}"
+    if desc:
+        msg += f" ({desc})"
+    await update.message.reply_text(msg)
 
 
 async def _schedule_query(update: Update, context: ContextTypes.DEFAULT_TYPE, query: str) -> None:
@@ -172,6 +221,7 @@ async def post_init(application: Application) -> None:
         BotCommand("today", "오늘 일정 보기"),
         BotCommand("tomorrow", "내일 일정 보기"),
         BotCommand("week", "이번 주 일정 보기"),
+        BotCommand("profile", "프로필 조회/추가 (키 | 값 | 설명)"),
         BotCommand("clear", "대화 기록 초기화"),
         BotCommand("id", "내 Telegram 숫자 ID 조회"),
     ])
@@ -187,6 +237,7 @@ def main() -> None:
     app.add_handler(CommandHandler("today", today))
     app.add_handler(CommandHandler("tomorrow", tomorrow))
     app.add_handler(CommandHandler("week", week))
+    app.add_handler(CommandHandler("profile", profile_cmd))
     app.add_handler(CommandHandler("id", get_id))
     app.add_handler(CommandHandler("clear", clear))
     app.add_handler(MessageHandler(filters.PHOTO, handle_photo))
