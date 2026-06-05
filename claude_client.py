@@ -12,6 +12,11 @@ from profile_tools import (
     execute_profile_tool,
     get_profile_context,
 )
+from people_tools import (
+    PEOPLE_TOOL_DEFINITIONS,
+    execute_people_tool,
+    get_people_context,
+)
 
 ALL_TOOL_DEFINITIONS = (
     CALENDAR_TOOL_DEFINITIONS
@@ -19,6 +24,7 @@ ALL_TOOL_DEFINITIONS = (
     + APPLE_CONTACT_TOOL_DEFINITIONS
     + BEAR_TOOL_DEFINITIONS
     + PROFILE_TOOL_DEFINITIONS
+    + PEOPLE_TOOL_DEFINITIONS
 )
 
 _TOOL_EXECUTORS = {
@@ -27,6 +33,7 @@ _TOOL_EXECUTORS = {
     **{tool["name"]: execute_apple_contact_tool for tool in APPLE_CONTACT_TOOL_DEFINITIONS},
     **{tool["name"]: execute_bear_tool for tool in BEAR_TOOL_DEFINITIONS},
     **{tool["name"]: execute_profile_tool for tool in PROFILE_TOOL_DEFINITIONS},
+    **{tool["name"]: execute_people_tool for tool in PEOPLE_TOOL_DEFINITIONS},
 }
 
 
@@ -68,6 +75,11 @@ SYSTEM_PROMPT = """당신은 사용자의 구글 캘린더와 연락처를 관�
 - 사용자가 집/직장 주소나 자주 가는 곳을 알려주면 set_place로 저장하세요. 자신에 대한 기타 정보(이름, 기본 출발지, 선호 등)를 기억해달라고 하면 set_profile로 저장하세요.
 - 저장된 장소가 필요한데 없으면 추측하지 말고 사용자에게 물어보세요.
 
+로컬 연락처(사람) 규칙:
+- 사람을 찾을 때는 Google 연락처(search_contacts)뿐 아니라, 위 "사람(로컬 연락처)" 정보와 find_person(로컬 연락처)도 반드시 확인하세요. 어느 한쪽에서 못 찾아도 다른 쪽에 있을 수 있습니다.
+- 사용자가 누군가를 소개·언급하거나 기억해달라고 하면, 그리고 일정 참석자처럼 앞으로 다시 찾을 만한 사람이면 save_person으로 로컬에 저장하세요. (별칭/영문명이 있으면 aliases에 함께 저장하면 다음에 찾기 쉽습니다.)
+- 그래도 사람을 찾지 못하면 닉네임/영문명 등 다른 이름이 있는지 물어보고, 알려주면 저장해두세요.
+
 캘린더 조회 규칙:
 - 일정을 조회할 때는 항상 list_events_all_calendars를 사용해 모든 캘린더를 확인하세요.
 - 이벤트를 새로 등록할 때는 별도 언급이 없으면 항상 기본 캘린더(primary)에 등록하세요. 어느 캘린더에 추가할지 묻지 마세요.
@@ -80,9 +92,9 @@ SYSTEM_PROMPT = """당신은 사용자의 구글 캘린더와 연락처를 관�
 """
 
 def _build_system_prompt(now: str) -> str:
-    """현재 시각과 저장된 사용자 프로필/장소를 끼워 넣은 시스템 프롬프트를 만듭니다."""
-    ctx = get_profile_context()
-    profile_block = f"\n사용자 정보(저장됨):\n{ctx}\n" if ctx else ""
+    """현재 시각과 저장된 사용자 프로필/장소/로컬 연락처를 끼워 넣은 시스템 프롬프트를 만듭니다."""
+    parts = [c for c in (get_profile_context(), get_people_context()) if c]
+    profile_block = ("\n사용자 정보(저장됨):\n" + "\n".join(parts) + "\n") if parts else ""
     return SYSTEM_PROMPT.format(now=now, profile=profile_block)
 
 
