@@ -1,4 +1,5 @@
 import os
+import asyncio
 import base64
 import logging
 from dotenv import load_dotenv
@@ -86,7 +87,7 @@ async def _schedule_query(update: Update, context: ContextTypes.DEFAULT_TYPE, qu
     await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
     history = conversation_histories.get(user_id, [])
     try:
-        reply = ask_claude(query, history)
+        reply = await asyncio.to_thread(ask_claude, query, history)
     except Exception as e:
         logger.exception("Claude 오류")
         await update.message.reply_text(f"오류가 발생했습니다: {e}")
@@ -115,7 +116,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     history = conversation_histories.get(user_id, [])
 
     try:
-        reply = ask_claude(user_text, history)
+        reply = await asyncio.to_thread(ask_claude, user_text, history)
     except Exception as e:
         logger.exception("Claude 오류")
         await update.message.reply_text(f"오류가 발생했습니다: {e}")
@@ -151,7 +152,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         b64 = base64.standard_b64encode(bytes(buf)).decode()
         images = [{"media_type": "image/jpeg", "data": b64}]
 
-        reply = ask_claude(caption, history, images=images)
+        reply = await asyncio.to_thread(ask_claude, caption, history, images=images)
     except Exception as e:
         logger.exception("이미지 처리 오류")
         await update.message.reply_text(f"오류가 발생했습니다: {e}")

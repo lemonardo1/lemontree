@@ -2,6 +2,7 @@
 credentials/token.json
 credentials/token.json.bak
 credentials/google_credentials.json
+data/
 __pycache__/
 *.pyc
 .venv/

@@ -5,14 +5,41 @@ from datetime import datetime
 
 from calendar_tools import CALENDAR_TOOL_DEFINITIONS, execute_tool
 from contact_tools import CONTACT_TOOL_DEFINITIONS, execute_contact_tool
+from apple_contacts_tools import APPLE_CONTACT_TOOL_DEFINITIONS, execute_apple_contact_tool
 from bear_tools import BEAR_TOOL_DEFINITIONS, execute_bear_tool
+from profile_tools import (
+    PROFILE_TOOL_DEFINITIONS,
+    execute_profile_tool,
+    get_profile_context,
+)
 
-ALL_TOOL_DEFINITIONS = CALENDAR_TOOL_DEFINITIONS + CONTACT_TOOL_DEFINITIONS + BEAR_TOOL_DEFINITIONS
+ALL_TOOL_DEFINITIONS = (
+    CALENDAR_TOOL_DEFINITIONS
+    + CONTACT_TOOL_DEFINITIONS
+    + APPLE_CONTACT_TOOL_DEFINITIONS
+    + BEAR_TOOL_DEFINITIONS
+    + PROFILE_TOOL_DEFINITIONS
+)
+
+_TOOL_EXECUTORS = {
+    **{tool["name"]: execute_tool for tool in CALENDAR_TOOL_DEFINITIONS},
+    **{tool["name"]: execute_contact_tool for tool in CONTACT_TOOL_DEFINITIONS},
+    **{tool["name"]: execute_apple_contact_tool for tool in APPLE_CONTACT_TOOL_DEFINITIONS},
+    **{tool["name"]: execute_bear_tool for tool in BEAR_TOOL_DEFINITIONS},
+    **{tool["name"]: execute_profile_tool for tool in PROFILE_TOOL_DEFINITIONS},
+}
+
+
+def _execute_tool(tool_name: str, tool_input: dict) -> str:
+    executor = _TOOL_EXECUTORS.get(tool_name)
+    if executor is None:
+        return json.dumps({"error": f"알 수 없는 도구: {tool_name}"}, ensure_ascii=False)
+    return executor(tool_name, tool_input)
 
 SYSTEM_PROMPT = """당신은 사용자의 구글 캘린더와 연락처를 관리해주는 개인 비서입니다.
 
 현재 시각: {now}
-
+{profile}
 역할:
 - 사용자가 자연어로 요청하면 캘린더, 연락처, Bear 노트 도구를 사용해 처리합니다.
 - Bear 노트 관련 요청(노트 검색, 내용 조회, 노트 작성)은 bear 도구를 사용하세요.
@@ -33,6 +60,13 @@ SYSTEM_PROMPT = """당신은 사용자의 구글 캘린더와 연락처를 관�
 - 이벤트 조회 결과는 보기 좋게 정리해서 보여주세요. 캘린더 이름도 함께 표시하세요.
 - 연락처 검색 결과는 이름/이메일/전화번호를 정리해서 보여주세요.
 - 연락처를 수정(update_contact)하면, 반환된 changes의 각 항목을 "항목: 이전값 -> 이후값" 형식으로 반드시 메시지에 모두 표시하세요. 이전/이후 값을 생략하지 마세요. (예: "메모: (없음) -> 회의에서 만남")
+- 연락처에는 두 종류가 있습니다: Google 연락처(search_contacts/create_contact/update_contact)와 애플(맥) 연락처(apple_ 접두사 도구). 사용자가 "맥/애플/로컬 연락처"라고 하면 apple_ 도구를, "구글 연락처"라고 하면 기존 도구를 사용하세요. 어느 쪽인지 불명확하면 사용자에게 물어보세요.
+- apple_update_contact로 수정한 경우에도 동일하게 changes의 각 항목을 "항목: 이전값 -> 이후값" 형식으로 반드시 모두 표시하세요.
+
+사용자 정보(프로필/장소) 규칙:
+- 위 "사용자 정보(저장됨)"에 집/회사 주소나 자주 가는 장소, 프로필이 있으면 일정 생성·길안내·맥락 파악에 적극 활용하세요. 예: "집에서 7시 미팅" → 저장된 집 주소를 위치로 사용.
+- 사용자가 집/직장 주소나 자주 가는 곳을 알려주면 set_place로 저장하세요. 자신에 대한 기타 정보(이름, 기본 출발지, 선호 등)를 기억해달라고 하면 set_profile로 저장하세요.
+- 저장된 장소가 필요한데 없으면 추측하지 말고 사용자에게 물어보세요.
 
 캘린더 조회 규칙:
 - 일정을 조회할 때는 항상 list_events_all_calendars를 사용해 모든 캘린더를 확인하세요.
@@ -44,6 +78,13 @@ SYSTEM_PROMPT = """당신은 사용자의 구글 캘린더와 연락처를 관�
 - 시간이 명시되지 않으면 보통 1시간짜리 이벤트로 만드세요.
 - ISO 8601 형식 사용: 2025-05-10T14:00:00+09:00
 """
+
+def _build_system_prompt(now: str) -> str:
+    """현재 시각과 저장된 사용자 프로필/장소를 끼워 넣은 시스템 프롬프트를 만듭니다."""
+    ctx = get_profile_context()
+    profile_block = f"\n사용자 정보(저장됨):\n{ctx}\n" if ctx else ""
+    return SYSTEM_PROMPT.format(now=now, profile=profile_block)
+
 
 # ── Claude (Anthropic API) backend ──────────────────────────────────────────
 
@@ -72,41 +113,38 @@ def _ask_claude_api(user_message: str, conversation_history: list, now: str, ima
 
     messages = conversation_history + [{"role": "user", "content": user_content}]
 
-    while True:
+    last_text = ""
+    for _ in range(10):  # 도구 호출 루프 상한 (무한 루프/비용 폭주 방지)
         response = client.messages.create(
-            model=os.getenv("CLAUDE_MODEL", "claude-opus-4-7"),
+            model=os.getenv("CLAUDE_MODEL", "claude-sonnet-4-6"),
             max_tokens=4096,
-            system=SYSTEM_PROMPT.format(now=now),
+            system=_build_system_prompt(now),
             tools=ALL_TOOL_DEFINITIONS,
             messages=messages,
         )
 
-        if response.stop_reason == "end_turn":
-            return "".join(b.text for b in response.content if b.type == "text")
+        text = "".join(b.text for b in response.content if b.type == "text")
+        if text:
+            last_text = text
 
         if response.stop_reason == "tool_use":
             messages.append({"role": "assistant", "content": response.content})
             tool_results = []
             for block in response.content:
                 if block.type == "tool_use":
-                    if block.name in ("search_contacts", "list_contacts", "resolve_attendees", "create_contact", "update_contact"):
-                        result = execute_contact_tool(block.name, block.input)
-                    elif block.name in ("search_bear_notes", "get_bear_note", "list_bear_tags", "create_bear_note", "add_text_to_bear_note"):
-                        result = execute_bear_tool(block.name, block.input)
-                    else:
-                        result = execute_tool(block.name, block.input)
-
                     tool_results.append({
                         "type": "tool_result",
                         "tool_use_id": block.id,
-                        "content": result,
+                        "content": _execute_tool(block.name, block.input),
                     })
             messages.append({"role": "user", "content": tool_results})
             continue
 
-        break
+        # end_turn / max_tokens / refusal 등 — 생성된 텍스트가 있으면 그대로 반환
+        return last_text or "응답을 처리하는 중 문제가 발생했습니다."
 
-    return "응답을 처리하는 중 문제가 발생했습니다."
+    # 도구 호출이 상한에 도달
+    return last_text or "요청이 복잡해 처리를 완료하지 못했습니다. 좀 더 간단히 다시 시도해주세요."
 
 
 # ── Local LLM (mlx-lm) backend ───────────────────────────────────────────────
@@ -167,7 +205,7 @@ def _ask_local(user_message: str, conversation_history: list, now: str) -> str:
     import mlx_lm
 
     model, tokenizer = _get_mlx_model()
-    messages = [{"role": "system", "content": SYSTEM_PROMPT.format(now=now)}]
+    messages = [{"role": "system", "content": _build_system_prompt(now)}]
     messages += conversation_history
     messages.append({"role": "user", "content": user_message})
 
@@ -194,16 +232,10 @@ def _ask_local(user_message: str, conversation_history: list, now: str) -> str:
 
         messages.append({"role": "assistant", "content": output})
         for call in tool_calls:
-            if call["name"] in ("search_contacts", "list_contacts", "resolve_attendees", "create_contact", "update_contact"):
-                result = execute_contact_tool(call["name"], call["arguments"])
-            elif call["name"] in ("search_bear_notes", "get_bear_note", "list_bear_tags", "create_bear_note", "add_text_to_bear_note"):
-                result = execute_bear_tool(call["name"], call["arguments"])
-            else:
-                result = execute_tool(call["name"], call["arguments"])
             messages.append({
                 "role": "tool",
                 "name": call["name"],
-                "content": result,
+                "content": _execute_tool(call["name"], call["arguments"]),
             })
 
     return "응답을 처리하는 중 문제가 발생했습니다."
