@@ -1,8 +1,8 @@
 # lemontree 🍋
 
-텔레그램 연동 비서 (캘린더, 연락처, 이메일)
+텔레그램 연동 비서 (캘린더, 연락처, Bear 노트, 프로필)
 
-Claude AI를 백엔드로 자연어로 일정 관리, 연락처 검색, Bear 노트 작성까지 처리하는 Telegram 개인 비서 봇.
+Claude AI를 백엔드로 자연어로 일정 관리, 연락처 검색, Bear 노트 작성, 개인 컨텍스트 기억까지 처리하는 Telegram 개인 비서 봇.
 
 ## 기능
 
@@ -14,7 +14,8 @@ Claude AI를 백엔드로 자연어로 일정 관리, 연락처 검색, Bear 노
 - 일정 관련 응답에는 Google Calendar 링크 자동 포함
 
 ### 연락처
-- 연락처 검색: "김철수 연락처 찾아줘"
+- 연락처 검색·생성·수정: "김철수 연락처 찾아줘", "홍길동 추가해줘"
+- Google 연락처와 애플(맥) 연락처 모두 지원 (애플 연락처는 한국어 이름의 성/이름 자동 분리)
 - 이름/이메일/전화번호 정보 조회
 
 ### Bear 노트
@@ -22,7 +23,14 @@ Claude AI를 백엔드로 자연어로 일정 관리, 연락처 검색, Bear 노
 - 노트 내용 조회 및 태그 목록 확인
 - 새 노트 작성 및 기존 노트에 내용 추가
 
+### 프로필 / 장소 기억
+- 집·회사·자주 가는 곳을 라벨로 저장: "집 주소는 ~로 저장해줘"
+- 이름·기본 출발지 등 개인 컨텍스트 저장: "내 이름 기억해줘"
+- 저장된 정보는 매 대화에 자동 반영 → "집에서 7시 미팅" 같은 요청에 주소 자동 활용
+- 데이터는 로컬 `data/profile.json`에 저장 (git 제외)
+
 ### 기타
+- 이미지 첨부 처리 (사진 전송 시 내용 분석)
 - 대화 히스토리 유지 (최근 20개 메시지)
 - LLM 백엔드 선택: Claude API 또는 로컬 MLX 모델
 
@@ -53,7 +61,7 @@ cp .env.example .env
 |------|------|
 | `TELEGRAM_BOT_TOKEN` | BotFather에서 발급받은 토큰 |
 | `ANTHROPIC_API_KEY` | Anthropic API 키 |
-| `CLAUDE_MODEL` | 사용할 Claude 모델 (기본값: `claude-opus-4-7`) |
+| `CLAUDE_MODEL` | 사용할 Claude 모델 (기본값: `claude-sonnet-4-6`) |
 | `LLM_BACKEND` | `claude` (기본) 또는 `local` |
 | `LOCAL_MODEL` | 로컬 MLX 모델 경로 (기본값: `mlx-community/gemma-4-31b-it-4bit`) |
 | `ALLOWED_USER_IDS` | 허용할 Telegram 숫자 ID (쉼표 구분, 비워두면 전체 허용) |
@@ -99,12 +107,16 @@ tail -f ~/lemontree/bot.error.log
 
 ```
 lemontree/
-├── bot.py              # Telegram 봇 진입점
-├── claude_client.py    # Claude API / 로컬 LLM 클라이언트 및 시스템 프롬프트
-├── calendar_tools.py   # Google Calendar 도구 함수
-├── contact_tools.py    # Google 연락처 도구 함수
-├── bear_tools.py       # Bear 노트 도구 함수
+├── bot.py                  # Telegram 봇 진입점
+├── claude_client.py        # Claude API / 로컬 LLM 클라이언트 및 시스템 프롬프트
+├── calendar_tools.py       # Google Calendar 도구 함수
+├── contact_tools.py        # Google 연락처 도구 함수
+├── apple_contacts_tools.py # 애플(맥) 연락처 도구 함수 (AppleScript)
+├── bear_tools.py           # Bear 노트 도구 함수
+├── profile_tools.py        # 사용자 프로필/장소 저장 도구 함수
+├── plan.md                 # 추가 검토 기능 목록
 ├── requirements.txt
 ├── .env.example
-└── credentials/        # Google OAuth 인증 파일 (git 제외)
+├── credentials/            # Google OAuth 인증 파일 (git 제외)
+└── data/                   # 프로필/장소 저장 (git 제외)
 ```
